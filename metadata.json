@@ -1,0 +1,6 @@
+{
+  "name": "cGMP Compliance Hub",
+  "description": "Pharmaceutical Guidelines, standard procedures, validation templates & regulatory checkers. Complete with a live synchronized Firebase repository, admin dashboard, and reader views.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,137 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Custom Animation classes */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Custom light/dark styles for specific tags */
+.light {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.light h1, .light h2, .light h3, .light h4, .light h5 {
+  color: #0f172a;
+}
+
+.light p {
+  color: #334155;
+}
+
+.light aside {
+  background-color: #ffffff;
+  border-right-color: #e2e8f0;
+}
+
+.light header {
+  background-color: #ffffff;
+  border-bottom-color: #e2e8f0;
+}
+
+.light footer {
+  background-color: #f1f5f9;
+  border-top-color: #e2e8f0;
+}
+
+.light footer p {
+  color: #475569;
+}
+
+.light .bg-[#091122]\/70 {
+  background-color: #ffffff;
+  border-color: #e2e8f0;
+}
+
+.light .bg-[#091122]\/80 {
+  background-color: #ffffff;
+  border-color: #e2e8f0;
+}
+
+.light .bg-[#091122] {
+  background-color: #ffffff;
+  border-color: #e2e8f0;
+}
+
+.light .bg-[#070e1b] {
+  background-color: #f8fafc;
+  border-bottom-color: #e2e8f0;
+}
+
+.light .bg-[#060c18] {
+  background-color: #f8fafc;
+}
+
+.light .text-slate-100 {
+  color: #1e293b;
+}
+
+.light .text-slate-400 {
+  color: #64748b;
+}
+
+.light .text-white {
+  color: #0f172a;
+}
+
+.light .border-slate-800 {
+  border-color: #e2e8f0;
+}
+
+.light .border-slate-800\/80 {
+  border-color: #e2e8f0;
+}
+
+.light .border-slate-800\/60 {
+  border-color: #e2e8f0;
+}
+
+.light .hover\:bg-[#0d1830]:hover {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.light .bg-[#070d1a] {
+  background-color: #f1f5f9;
+}
+
+.light .bg-[#040811] {
+  background-color: #f1f5f9;
+  border-top-color: #e2e8f0;
+}
+
+.light .bg-[#0a1529] {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.light .bg-[#0a1529]:hover {
+  background-color: #e2e8f0;
+}
+
+.light .bg-[#091122]\/30 {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.light .bg-slate-950 {
+  background-color: #f8fafc;
+  border-color: #cbd5e1;
+}
