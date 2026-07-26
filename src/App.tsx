@@ -54,6 +54,7 @@ import {
   ExternalLink,
   Plus,
   Youtube,
+  Facebook,
   MessageCircle,
   Warehouse,
   Globe,
@@ -1310,12 +1311,39 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* YouTube channel coming soon */}
+                        {/* YouTube channel */}
                         <div className="flex items-start gap-3">
                           <Youtube className="w-5 h-5 text-rose-500 flex-shrink-0 mt-0.5" />
                           <div>
                             <span className={`block font-bold text-xs ${darkMode ? "text-slate-300" : "text-slate-800"}`}>YouTube Channel</span>
-                            <span className="text-xs text-slate-400 italic">Coming Soon (Link coming soon)</span>
+                            <span className="block text-[11px] text-slate-400 font-medium font-sans">Trusted Career Hub</span>
+                            <a
+                              href="https://youtube.com/@trustedcareerhub?si=-PnA_tTohfpwKHkI"
+                              target="_blank"
+                              referrerPolicy="no-referrer"
+                              rel="noreferrer"
+                              className="text-xs text-rose-500 font-semibold hover:underline flex items-center gap-1 mt-0.5"
+                            >
+                              Watch Channel <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        </div>
+
+                        {/* Facebook page */}
+                        <div className="flex items-start gap-3">
+                          <Facebook className="w-5 h-5 text-blue-500 flex-shrink-0 mt-0.5" />
+                          <div>
+                            <span className={`block font-bold text-xs ${darkMode ? "text-slate-300" : "text-slate-800"}`}>Facebook Page</span>
+                            <span className="block text-[11px] text-slate-400 font-medium font-sans">Trusted Career Hub</span>
+                            <a
+                              href="https://www.facebook.com/share/1FXkPWgsfB/"
+                              target="_blank"
+                              referrerPolicy="no-referrer"
+                              rel="noreferrer"
+                              className="text-xs text-blue-500 font-semibold hover:underline flex items-center gap-1 mt-0.5"
+                            >
+                              Visit Page <ExternalLink className="w-3 h-3" />
+                            </a>
                           </div>
                         </div>
                       </div>
@@ -1553,12 +1581,39 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* YouTube channel coming soon */}
+                      {/* YouTube channel */}
                       <div className="flex items-start gap-3">
                         <Youtube className="w-5 h-5 text-rose-500 flex-shrink-0 mt-0.5" />
                         <div>
                           <span className={`block font-bold text-xs ${darkMode ? "text-slate-300" : "text-slate-800"}`}>YouTube Channel</span>
-                          <span className="text-xs text-slate-400 italic">Coming Soon (Link coming soon)</span>
+                          <span className="block text-[11px] text-slate-400 font-medium font-sans">Trusted Career Hub</span>
+                          <a
+                            href="https://youtube.com/@trustedcareerhub?si=-PnA_tTohfpwKHkI"
+                            target="_blank"
+                            referrerPolicy="no-referrer"
+                            rel="noreferrer"
+                            className="text-xs text-rose-500 font-semibold hover:underline flex items-center gap-1 mt-0.5"
+                          >
+                            Watch Channel <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+
+                      {/* Facebook page */}
+                      <div className="flex items-start gap-3">
+                        <Facebook className="w-5 h-5 text-blue-500 flex-shrink-0 mt-0.5" />
+                        <div>
+                          <span className={`block font-bold text-xs ${darkMode ? "text-slate-300" : "text-slate-800"}`}>Facebook Page</span>
+                          <span className="block text-[11px] text-slate-400 font-medium font-sans">Trusted Career Hub</span>
+                          <a
+                            href="https://www.facebook.com/share/1FXkPWgsfB/"
+                            target="_blank"
+                            referrerPolicy="no-referrer"
+                            rel="noreferrer"
+                            className="text-xs text-blue-500 font-semibold hover:underline flex items-center gap-1 mt-0.5"
+                          >
+                            Visit Page <ExternalLink className="w-3 h-3" />
+                          </a>
                         </div>
                       </div>
                     </div>
