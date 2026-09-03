@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCw, Loader2, Download, ExternalLink } from "lucide-react";
 
 interface PdfCanvasViewerProps {
-  pdfBase64: string;
+  pdfBase64?: string;
+  pdfUrl?: string;
   title?: string;
   darkMode?: boolean;
 }
 
-export default function PdfCanvasViewer({ pdfBase64, title = "PDF Document", darkMode = false }: PdfCanvasViewerProps) {
+export default function PdfCanvasViewer({ pdfBase64, pdfUrl, title = "PDF Document", darkMode = false }: PdfCanvasViewerProps) {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [pdfDoc, setPdfDoc] = useState<any>(null);
@@ -62,8 +63,15 @@ export default function PdfCanvasViewer({ pdfBase64, title = "PDF Document", dar
 
         if (!active) return;
 
-        const pdfData = getPdfData(pdfBase64);
-        const loadingTask = pdfjsLib.getDocument({ data: pdfData });
+        let loadingTask: any;
+        if (pdfUrl) {
+          loadingTask = pdfjsLib.getDocument(pdfUrl);
+        } else if (pdfBase64) {
+          const pdfData = getPdfData(pdfBase64);
+          loadingTask = pdfjsLib.getDocument({ data: pdfData });
+        } else {
+          throw new Error("No PDF source provided (pdfUrl or pdfBase64 required).");
+        }
         
         const doc = await loadingTask.promise;
         if (!active) return;
@@ -86,7 +94,7 @@ export default function PdfCanvasViewer({ pdfBase64, title = "PDF Document", dar
     return () => {
       active = false;
     };
-  }, [pdfBase64]);
+  }, [pdfBase64, pdfUrl]);
 
   // Render the current page onto the canvas
   const renderPage = async () => {

@@ -34,6 +34,7 @@ import {
   Edit3,
   X,
   FolderPlus,
+  Layers,
   Check
 } from "lucide-react";
 
@@ -58,6 +59,14 @@ const iconMap: Record<string, React.ComponentType<any>> = {
 };
 import { SopDocument, DepartmentId, UploadType } from "../types";
 import { DEPARTMENTS } from "../data/departments";
+
+export function cleanDocumentTitle(rawTitle: string): string {
+  if (!rawTitle) return "";
+  return rawTitle
+    .replace(/^(USP|SOP-DOC|Usp)[:\s]\s*/i, "")
+    .replace(/^USP:\s*/i, "")
+    .trim();
+}
 
 interface AdminPanelProps {
   sops: SopDocument[];
@@ -159,13 +168,33 @@ export default function AdminPanel({
     author: string;
   }>>([]);
   const [bulkGlobalDept, setBulkGlobalDept] = useState<DepartmentId>("quality-control");
+  const [bulkGlobalUspType, setBulkGlobalUspType] = useState<'general-chapter' | 'monograph'>('monograph');
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
   const [bulkSuccessMsg, setBulkSuccessMsg] = useState("");
   const [bulkError, setBulkError] = useState("");
   const [bulkDragActive, setBulkDragActive] = useState(false);
 
+  // Duplicate File Prompts & Progress States
+  const [singleDupPrompt, setSingleDupPrompt] = useState<{
+    existingDoc: SopDocument;
+    payload: Omit<SopDocument, "id">;
+  } | null>(null);
+
+  const [bulkDupPrompt, setBulkDupPrompt] = useState<{
+    duplicates: Array<{ title: string; fileName: string }>;
+  } | null>(null);
+
+  const [bulkProgress, setBulkProgress] = useState<{
+    current: number;
+    total: number;
+    currentFileName: string;
+  } | null>(null);
+
+  const [isCleaning, setIsCleaning] = useState(false);
+  const [cleanStatusMsg, setCleanStatusMsg] = useState("");
+
   // USP Specific States
-  const [uspType, setUspType] = useState<'general-chapter' | 'monograph'>('general-chapter');
+  const [uspType, setUspType] = useState<'general-chapter' | 'monograph'>('monograph');
   const [monographFields, setMonographFields] = useState({
     code: "",
     assay: "",
@@ -198,59 +227,69 @@ export default function AdminPanel({
     localStorage.removeItem("cgmp_admin_authorized");
   };
 
-  // Submit Handler
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Database Cleaning Handler (Remove USP: prefix & remove duplicates)
+  const handleCleanPrefixesAndDuplicates = async () => {
+    setIsCleaning(true);
+    setCleanStatusMsg("");
+    try {
+      let cleanedTitlesCount = 0;
+      let removedDupsCount = 0;
+
+      const seen = new Map<string, SopDocument>();
+      const duplicatesToDelete: string[] = [];
+      const titlesToUpdate: Array<{ id: string; newTitle: string }> = [];
+
+      const sortedSops = [...sops].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+      for (const sop of sortedSops) {
+        if (!sop.id) continue;
+
+        const cleanedTitle = cleanDocumentTitle(sop.title);
+        if (cleanedTitle !== sop.title) {
+          titlesToUpdate.push({ id: sop.id, newTitle: cleanedTitle });
+        }
+
+        const normFileName = sop.fileName ? sop.fileName.toLowerCase().trim() : cleanedTitle.toLowerCase();
+        const key = `${sop.departmentId}::${normFileName}`;
+
+        if (seen.has(key)) {
+          duplicatesToDelete.push(sop.id);
+        } else {
+          seen.set(key, sop);
+        }
+      }
+
+      if (onUpdateSop) {
+        for (const item of titlesToUpdate) {
+          await onUpdateSop(item.id, { title: item.newTitle });
+          cleanedTitlesCount++;
+        }
+      }
+
+      for (const id of duplicatesToDelete) {
+        await onDeleteSop(id);
+        removedDupsCount++;
+      }
+
+      setCleanStatusMsg(
+        `Kamyabi! ${cleanedTitlesCount} title prefixes clean ho gaye aur ${removedDupsCount} duplicate files delete ho gayin.`
+      );
+    } catch (err: any) {
+      setCleanStatusMsg(`Cleanup error: ${err.message}`);
+    } finally {
+      setIsCleaning(false);
+    }
+  };
+
+  // Execution Helper for Single Document Addition
+  const executeAddSop = async (payload: Omit<SopDocument, "id">, overwriteDocId?: string) => {
+    setIsSubmitting(true);
     setFormError("");
     setSuccessMsg("");
-
-    if (!formData.title.trim()) {
-      setFormError("Title zaroori hai!");
-      return;
-    }
-    if (!formData.description.trim()) {
-      setFormError("Description zaroori hai!");
-      return;
-    }
-    if (!formData.content.trim()) {
-      setFormError("Document ka text/content likhna zaroori hai!");
-      return;
-    }
-
-    setIsSubmitting(true);
     try {
-      const payload: Omit<SopDocument, "id"> = {
-        title: formData.title.trim(),
-        description: formData.description.trim(),
-        content: formData.content.trim(),
-        departmentId: formData.departmentId,
-        type: uploadType,
-        isFeatured: formData.isFeatured,
-        author: formData.author.trim() || "QA Administrator",
-        createdAt: Date.now(),
-        pdfBase64: uploadType === "file" && uploadedPdfBase64 ? uploadedPdfBase64 : undefined,
-        ...(uploadType === "link" ? { sourceUrl: formData.sourceUrl.trim() } : {}),
-        ...(uploadType === "file" ? { fileName: formData.fileName, fileSize: formData.fileSize } : {}),
-
-        // Add USP-specific fields if department is "usp"
-        ...(formData.departmentId === "usp" ? {
-          uspType: uspType,
-          ...(uspType === "monograph" ? {
-            monographCode: monographFields.code.trim() || "USP-MONO",
-            monographAssay: monographFields.assay.trim() || "N/A",
-            monographMobilePhase: monographFields.mobilePhase.trim() || "N/A",
-            monographColumn: monographFields.column.trim() || "N/A",
-            monographFlowRate: monographFields.flowRate.trim() || "N/A",
-            monographInjectionVol: monographFields.injectionVol.trim() || "N/A",
-            monographPh: monographFields.pH.trim() || "N/A",
-            monographTolerance: monographFields.tolerance.trim() || "N/A",
-            monographImpurities: monographFields.impurities.trim() || "N/A",
-            monographDiluent: monographFields.diluent.trim() || "N/A",
-            monographDetection: monographFields.detection.trim() || "N/A"
-          } : {})
-        } : {})
-      };
-
+      if (overwriteDocId) {
+        await onDeleteSop(overwriteDocId);
+      }
       await onAddSop(payload);
 
       // Reset form
@@ -279,7 +318,8 @@ export default function AdminPanel({
         detection: ""
       });
       setUploadedPdfBase64("");
-      setSuccessMsg(formData.departmentId === "usp"
+      setSingleDupPrompt(null);
+      setSuccessMsg(payload.departmentId === "usp"
         ? `USP ${uspType === "monograph" ? "Monograph" : "General Chapter"} kamyabi say upload ho gaya aur sub users k pas live update ho gya!`
         : "SOP kamyabi say upload ho gaya aur sub users k pas live update ho gya!");
     } catch (error: any) {
@@ -287,6 +327,76 @@ export default function AdminPanel({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  // Submit Handler with Duplicate Check
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    setSuccessMsg("");
+
+    if (!formData.title.trim()) {
+      setFormError("Title zaroori hai!");
+      return;
+    }
+    if (!formData.description.trim()) {
+      setFormError("Description zaroori hai!");
+      return;
+    }
+    if (!formData.content.trim()) {
+      setFormError("Document ka text/content likhna zaroori hai!");
+      return;
+    }
+
+    const cleanedTitle = cleanDocumentTitle(formData.title.trim());
+
+    const payload: Omit<SopDocument, "id"> = {
+      title: cleanedTitle,
+      description: formData.description.trim(),
+      content: formData.content.trim(),
+      departmentId: formData.departmentId,
+      type: uploadType,
+      isFeatured: formData.isFeatured,
+      author: formData.author.trim() || "QA Administrator",
+      createdAt: Date.now(),
+      pdfBase64: uploadType === "file" && uploadedPdfBase64 ? uploadedPdfBase64 : undefined,
+      ...(uploadType === "link" ? { sourceUrl: formData.sourceUrl.trim() } : {}),
+      ...(uploadType === "file" ? { fileName: formData.fileName, fileSize: formData.fileSize } : {}),
+
+      // Add USP-specific fields if department is "usp"
+      ...(formData.departmentId === "usp" ? {
+        uspType: uspType,
+        ...(uspType === "monograph" ? {
+          monographCode: monographFields.code.trim() || "USP-MONO",
+          monographAssay: monographFields.assay.trim() || "N/A",
+          monographMobilePhase: monographFields.mobilePhase.trim() || "N/A",
+          monographColumn: monographFields.column.trim() || "N/A",
+          monographFlowRate: monographFields.flowRate.trim() || "N/A",
+          monographInjectionVol: monographFields.injectionVol.trim() || "N/A",
+          monographPh: monographFields.pH.trim() || "N/A",
+          monographTolerance: monographFields.tolerance.trim() || "N/A",
+          monographImpurities: monographFields.impurities.trim() || "N/A",
+          monographDiluent: monographFields.diluent.trim() || "N/A",
+          monographDetection: monographFields.detection.trim() || "N/A"
+        } : {})
+      } : {})
+    };
+
+    // Check for duplicate document in department
+    const existing = sops.find((s) => {
+      if (s.departmentId !== formData.departmentId) return false;
+      const sTitleClean = cleanDocumentTitle(s.title).toLowerCase();
+      const matchTitle = sTitleClean === cleanedTitle.toLowerCase();
+      const matchFile = formData.fileName && s.fileName && s.fileName.toLowerCase().trim() === formData.fileName.toLowerCase().trim();
+      return matchTitle || matchFile;
+    });
+
+    if (existing) {
+      setSingleDupPrompt({ existingDoc: existing, payload });
+      return;
+    }
+
+    await executeAddSop(payload);
   };
 
   // File parsing / drag-drop helpers
@@ -302,11 +412,13 @@ export default function AdminPanel({
 
   const processFile = (file: File) => {
     const sizeStr = (file.size / 1024).toFixed(1) + " KB";
+    const rawName = file.name.substring(0, file.name.lastIndexOf(".")) || file.name;
+    const cleanTitle = rawName.replace(/_/g, " ").trim();
     setFormData((prev) => ({
       ...prev,
       fileName: file.name,
       fileSize: sizeStr,
-      title: prev.title || file.name.split(".")[0].toUpperCase(),
+      title: prev.title || cleanTitle,
       description: prev.description || `Imported file details for ${file.name}.`
     }));
 
@@ -449,13 +561,9 @@ Please paste the full text of the SOP below to replace this auto-generated file 
         author: string;
       }>((resolve) => {
         const sizeStr = (file.size / 1024).toFixed(1) + " KB";
-        // Clean up file name to form a nice title
-        const nameWithoutExt = file.name.split(".")[0];
-        const titleStr = nameWithoutExt
-          .replace(/[-_]/g, " ")
-          .split(" ")
-          .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-          .join(" ");
+        // Clean up file name to form a nice title without extension or unwanted prefix
+        const rawName = file.name.substring(0, file.name.lastIndexOf(".")) || file.name;
+        const titleStr = cleanDocumentTitle(rawName.replace(/_/g, " ").trim());
 
         const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 
@@ -464,9 +572,9 @@ Please paste the full text of the SOP below to replace this auto-generated file 
           reader.onload = (event) => {
             const base64 = event.target?.result as string || "";
             resolve({
-              title: titleStr.startsWith("Usp") ? titleStr : `USP: ${titleStr}`,
+              title: titleStr,
               description: `Regulatory compendial documentation for ${file.name}.`,
-              uspType: 'general-chapter',
+              uspType: bulkGlobalUspType,
               content: `[PDF_DOCUMENT: ${file.name}]\nFile Name: ${file.name}\nFile Size: ${sizeStr}\n\nThis is a secure PDF document uploaded for regulatory compliance. Please use our high-contrast native PDF viewer to read this document in its original layout as-is without any formatting changes.`,
               pdfBase64: base64,
               fileName: file.name,
@@ -484,7 +592,7 @@ Please paste the full text of the SOP below to replace this auto-generated file 
             resolve({
               title: titleStr,
               description: `Regulatory reference text for ${file.name}.`,
-              uspType: 'general-chapter',
+              uspType: bulkGlobalUspType,
               content: text,
               pdfBase64: "",
               fileName: file.name,
@@ -506,8 +614,7 @@ Please paste the full text of the SOP below to replace this auto-generated file 
     }
   };
 
-  const handleBulkSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeBulkUpload = async (duplicateAction: 'ask' | 'overwrite' | 'skip' | 'all' = 'ask') => {
     setBulkError("");
     setBulkSuccessMsg("");
 
@@ -516,13 +623,56 @@ Please paste the full text of the SOP below to replace this auto-generated file 
       return;
     }
 
+    if (duplicateAction === 'ask') {
+      const dups = bulkFiles.filter((item) => {
+        const itemCleanTitle = cleanDocumentTitle(item.title).toLowerCase();
+        const itemFileName = item.fileName ? item.fileName.toLowerCase().trim() : "";
+        return sops.some((s) => s.departmentId === bulkGlobalDept && (
+          cleanDocumentTitle(s.title).toLowerCase() === itemCleanTitle ||
+          (s.fileName && s.fileName.toLowerCase().trim() === itemFileName)
+        ));
+      });
+
+      if (dups.length > 0) {
+        setBulkDupPrompt({ duplicates: dups });
+        return;
+      }
+    }
+
     setIsBulkSubmitting(true);
     let successCount = 0;
+    let skippedCount = 0;
 
     try {
-      for (const item of bulkFiles) {
+      setBulkProgress({ current: 0, total: bulkFiles.length, currentFileName: "" });
+
+      for (let i = 0; i < bulkFiles.length; i++) {
+        const item = bulkFiles[i];
+        const cleanedTitle = cleanDocumentTitle(item.title.trim() || item.fileName.split(".")[0]);
+        const itemFileName = item.fileName ? item.fileName.toLowerCase().trim() : "";
+
+        setBulkProgress({
+          current: i + 1,
+          total: bulkFiles.length,
+          currentFileName: item.fileName || cleanedTitle
+        });
+
+        const existingDoc = sops.find((s) => s.departmentId === bulkGlobalDept && (
+          cleanDocumentTitle(s.title).toLowerCase() === cleanedTitle.toLowerCase() ||
+          (s.fileName && s.fileName.toLowerCase().trim() === itemFileName)
+        ));
+
+        if (existingDoc && duplicateAction === 'skip') {
+          skippedCount++;
+          continue;
+        }
+
+        if (existingDoc && existingDoc.id && duplicateAction === 'overwrite') {
+          await onDeleteSop(existingDoc.id);
+        }
+
         const payload: Omit<SopDocument, "id"> = {
-          title: item.title.trim() || item.fileName.split(".")[0],
+          title: cleanedTitle,
           description: item.description.trim() || `Uploaded document ${item.fileName}`,
           content: item.content,
           departmentId: bulkGlobalDept,
@@ -538,13 +688,24 @@ Please paste the full text of the SOP below to replace this auto-generated file 
         successCount++;
       }
 
-      setBulkSuccessMsg(`Mubarak ho! Sab ${successCount} files kamyabi say upload ho gayi hain!`);
+      setBulkSuccessMsg(
+        skippedCount > 0
+          ? `Mubarak ho! ${successCount} files upload ho gayin (${skippedCount} duplicate files skip ho gayin).`
+          : `Mubarak ho! Sab ${successCount} files kamyabi say upload ho gayi hain!`
+      );
       setBulkFiles([]);
+      setBulkDupPrompt(null);
     } catch (err: any) {
       setBulkError(`Bulk upload me error aya: ${err.message}. (${successCount} upload successful so far)`);
     } finally {
       setIsBulkSubmitting(false);
+      setBulkProgress(null);
     }
+  };
+
+  const handleBulkSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeBulkUpload('ask');
   };
 
   const handleBulkDrag = (e: React.DragEvent) => {
@@ -708,20 +869,40 @@ Please paste the full text of the SOP below to replace this auto-generated file 
               </p>
             </div>
 
-            {/* Global search */}
-            <div className="relative w-full md:w-80">
-              <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                <Search className="h-4 w-4 text-slate-400" />
-              </span>
-              <input
-                type="text"
-                placeholder="Search departments or files..."
-                value={manageSearchQuery}
-                onChange={(e) => setManageSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl text-xs border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all"
-              />
+            {/* Global search & Clean database action */}
+            <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
+              <button
+                type="button"
+                onClick={handleCleanPrefixesAndDuplicates}
+                disabled={isCleaning}
+                className="w-full sm:w-auto px-3.5 py-2.5 bg-amber-500/10 hover:bg-amber-500 text-amber-600 hover:text-white dark:text-amber-400 font-bold text-xs rounded-xl transition-all cursor-pointer border border-amber-500/30 flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+                title="Remove 'USP:' prefixes and clean duplicate files from database"
+              >
+                <Sparkles className="w-4 h-4 text-amber-500" />
+                <span>{isCleaning ? "Cleaning Database..." : "Clean Prefixes & Deduplicate"}</span>
+              </button>
+
+              <div className="relative w-full sm:w-64">
+                <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                  <Search className="h-4 w-4 text-slate-400" />
+                </span>
+                <input
+                  type="text"
+                  placeholder="Search departments or files..."
+                  value={manageSearchQuery}
+                  onChange={(e) => setManageSearchQuery(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl text-xs border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all"
+                />
+              </div>
             </div>
           </div>
+
+          {cleanStatusMsg && (
+            <div className="p-3 bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-xs rounded-xl font-semibold flex items-center gap-2 animate-fadeIn">
+              <CheckCircle className="w-4 h-4 text-amber-500 shrink-0" />
+              <span>{cleanStatusMsg}</span>
+            </div>
+          )}
 
           {/* Departments Bento Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -939,6 +1120,50 @@ Please paste the full text of the SOP below to replace this auto-generated file 
                   </div>
                 </div>
 
+                {bulkGlobalDept === "usp" && (
+                  <div className="p-3 bg-white dark:bg-slate-900 border border-emerald-500/30 rounded-xl space-y-2 shadow-sm">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                        <Layers className="w-4 h-4 text-emerald-500" />
+                        Selection for All (USP Category):
+                      </span>
+                      <div className="flex items-center gap-4 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800">
+                        <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="bulkGlobalUspType"
+                            value="general-chapter"
+                            checked={bulkGlobalUspType === "general-chapter"}
+                            onChange={() => {
+                              setBulkGlobalUspType("general-chapter");
+                              setBulkFiles((prev) => prev.map((item) => ({ ...item, uspType: "general-chapter" })));
+                            }}
+                            className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                          />
+                          General Chapter
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="bulkGlobalUspType"
+                            value="monograph"
+                            checked={bulkGlobalUspType === "monograph"}
+                            onChange={() => {
+                              setBulkGlobalUspType("monograph");
+                              setBulkFiles((prev) => prev.map((item) => ({ ...item, uspType: "monograph" })));
+                            }}
+                            className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                          />
+                          Monograph
+                        </label>
+                      </div>
+                    </div>
+                    <span className="block text-[10px] text-slate-400 font-medium">
+                      * Is option say tamam selected files aik hi click me <strong>General Chapter</strong> ya <strong>Monograph</strong> category me set ho jayen gi.
+                    </span>
+                  </div>
+                )}
+
                 {/* Dropzone for Bulk */}
                 <div
                   onDragEnter={handleBulkDrag}
@@ -1089,6 +1314,34 @@ Please paste the full text of the SOP below to replace this auto-generated file 
                 <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 text-xs rounded-lg font-semibold flex items-center gap-2">
                   <CheckCircle className="w-4 h-4" />
                   <span>{bulkSuccessMsg}</span>
+                </div>
+              )}
+
+              {bulkProgress && (
+                <div className="p-4 bg-emerald-50 dark:bg-slate-950 border border-emerald-500/30 rounded-xl space-y-2 animate-fadeIn shadow-inner">
+                  <div className="flex items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                    <span className="flex items-center gap-2">
+                      <span className="animate-pulse inline-block w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                      Uploading Files to Live Database...
+                    </span>
+                    <span className="font-mono">
+                      {bulkProgress.current} / {bulkProgress.total} ({Math.round((bulkProgress.current / bulkProgress.total) * 100)}%)
+                    </span>
+                  </div>
+
+                  {/* Progress Bar Container */}
+                  <div className="w-full bg-slate-200 dark:bg-slate-800 rounded-full h-3 overflow-hidden p-0.5 border border-emerald-500/20">
+                    <div
+                      className="bg-gradient-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-300 ease-out shadow-md"
+                      style={{ width: `${Math.round((bulkProgress.current / bulkProgress.total) * 100)}%` }}
+                    />
+                  </div>
+
+                  {bulkProgress.currentFileName && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
+                      📄 Currently processing: <span className="font-semibold text-slate-800 dark:text-slate-200">{bulkProgress.currentFileName}</span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1743,6 +1996,141 @@ Step 2. details...`}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Single File Duplicate Prompt Modal */}
+      {singleDupPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 border border-amber-500/40 rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-3 bg-amber-500/10 text-amber-500 rounded-xl shrink-0">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                  Duplicate File Detected
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Yeh file pehlay say <strong>{singleDupPrompt.existingDoc.departmentId.toUpperCase()}</strong> category me exist karti hai.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 bg-amber-50 dark:bg-slate-950/60 border border-amber-500/20 rounded-xl text-xs space-y-1 text-slate-700 dark:text-slate-300">
+              <div className="font-mono text-[11px] text-slate-500">
+                Existing Title: <span className="font-bold text-slate-800 dark:text-slate-200">{singleDupPrompt.existingDoc.title}</span>
+              </div>
+              {singleDupPrompt.existingDoc.fileName && (
+                <div className="font-mono text-[10px] text-slate-400">
+                  File Name: {singleDupPrompt.existingDoc.fileName}
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+              Aap purani file ko replace (overwrite) karna chahte hain, ya nayi copy upload karna chahte hain?
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => executeAddSop(singleDupPrompt.payload, singleDupPrompt.existingDoc.id)}
+                className="w-full sm:w-auto flex-1 py-2.5 px-3 bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-md flex items-center justify-center gap-1.5"
+              >
+                <X className="w-4 h-4 rotate-45" />
+                <span>Replace / Overwrite</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => executeAddSop(singleDupPrompt.payload)}
+                className="w-full sm:w-auto flex-1 py-2.5 px-3 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-md flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Upload Anyway</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSingleDupPrompt(null)}
+                className="w-full sm:w-auto py-2.5 px-4 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs rounded-xl transition-all cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Upload Duplicate Prompt Modal */}
+      {bulkDupPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 border border-amber-500/40 rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-3 bg-amber-500/10 text-amber-500 rounded-xl shrink-0">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                  Batch Duplicate Files Warning
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Aapki batch me <strong>{bulkDupPrompt.duplicates.length} files</strong> pehlay say <strong>{bulkGlobalDept.toUpperCase()}</strong> department me exist karti hain!
+                </p>
+              </div>
+            </div>
+
+            <div className="max-h-36 overflow-y-auto p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs space-y-1.5 scrollbar-thin">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">Duplicate Files List:</span>
+              {bulkDupPrompt.duplicates.map((item, idx) => (
+                <div key={idx} className="flex items-center gap-2 text-slate-700 dark:text-slate-300 font-mono text-[11px] truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                  <span className="truncate">{item.fileName || item.title}</span>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+              Upload procees ko kis tarah continue krna chahte hain?
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => executeBulkUpload('overwrite')}
+                className="py-2.5 px-3 bg-rose-500 hover:bg-rose-600 text-white font-bold text-[11px] rounded-xl transition-all cursor-pointer shadow-md flex items-center justify-center gap-1"
+              >
+                <span>Replace / Overwrite</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => executeBulkUpload('skip')}
+                className="py-2.5 px-3 bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-[11px] rounded-xl transition-all cursor-pointer shadow-md flex items-center justify-center gap-1"
+              >
+                <span>Skip Duplicates</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => executeBulkUpload('all')}
+                className="py-2.5 px-3 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-[11px] rounded-xl transition-all cursor-pointer shadow-md flex items-center justify-center gap-1"
+              >
+                <span>Upload All Anyway</span>
+              </button>
+            </div>
+
+            <div className="flex justify-end pt-1 border-t border-slate-100 dark:border-slate-800/60">
+              <button
+                type="button"
+                onClick={() => setBulkDupPrompt(null)}
+                className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-all cursor-pointer"
+              >
+                Cancel Upload
+              </button>
+            </div>
           </div>
         </div>
       )}

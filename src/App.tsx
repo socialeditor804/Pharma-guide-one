@@ -157,11 +157,12 @@ export default function App() {
           const data = docSnap.data() as any;
           const docId = docSnap.id;
           
-          // Clean up unwanted categories or warehouse from the database!
-          const isUnwantedDocument = ["ich", "who", "fda", "warehouse"].includes(data.departmentId);
+          // Clean up unwanted categories or USP general chapters from the database (strictly keep built-in only)
+          const isUspGeneralChapter = data.departmentId === "usp" && data.uspType !== "monograph";
+          const isUnwantedDocument = ["ich", "who", "fda", "warehouse"].includes(data.departmentId) || isUspGeneralChapter;
           
           if (isUnwantedDocument) {
-            console.log(`Cleaning up unwanted document: ${data.title} (${docId})`);
+            console.log(`Cleaning up unwanted document from Firestore: ${data.title} (${docId})`);
             deleteDoc(doc(db, "documents", docId)).catch((err) => {
               console.error("Error cleaning up document:", err);
             });
@@ -179,6 +180,10 @@ export default function App() {
           snapshot.docChanges().forEach((change) => {
             if (change.type === "added") {
               const data = change.doc.data();
+              const isUspGeneralChapter = data.departmentId === "usp" && data.uspType !== "monograph";
+              if (["ich", "who", "fda", "warehouse"].includes(data.departmentId) || isUspGeneralChapter) {
+                return;
+              }
               const title = data.title || "New SOP Document";
               const deptId = data.departmentId || "general";
               const author = data.author || "QA Administrator";

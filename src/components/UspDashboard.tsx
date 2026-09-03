@@ -29,6 +29,7 @@ import { generalChaptersList, GeneralChapter } from "../data/uspGeneralChapters"
 import { SopDocument } from "../types";
 import { sortChapters } from "../utils/sorting";
 import PdfCanvasViewer from "./PdfCanvasViewer";
+import UspFigure from "./UspFigures";
 
 interface UspDashboardProps {
   darkMode: boolean;
@@ -39,36 +40,11 @@ interface UspDashboardProps {
 type UspSubTab = "monograph" | "general-chapter" | "column-db" | "reagents" | "usp-nf";
 
 export default function UspDashboard({ darkMode, sops = [], onLoadChunkedPdf }: UspDashboardProps) {
-  // Map dynamically uploaded USP documents from Firestore to match the GeneralChapter structure!
-  const dynamicChapters: GeneralChapter[] = sops
-    .filter((sop) => sop.departmentId === "usp")
-    .map((sop) => {
-      const isMonograph = (sop as any).uspType === "monograph";
-      return {
-        id: sop.id || `dynamic-${sop.title}`,
-        chapter: isMonograph ? `[MONOGRAPH] ${sop.title}` : sop.title,
-        scope: sop.description,
-        officialDate: new Date(sop.createdAt).toLocaleDateString(undefined, {
-          year: "numeric",
-          month: "short",
-          day: "numeric"
-        }),
-        totalPages: 1, // treats uploaded PDF as a single continuous document
-        pages: [
-          {
-            pageNum: 1,
-            title: sop.title,
-            header: isMonograph ? "USP MONOGRAPH SPECIFICATIONS" : "USP COMPENDIAL STANDARDS",
-            content: sop.content // Fallback description text
-          }
-        ],
-        isChunkedPdf: (sop as any).isChunkedPdf,
-        pdfBase64: sop.pdfBase64 // Actual PDF Base64 URL
-      } as GeneralChapter;
-    });
+  // Helper to remove unwanted prefixes from titles (USP:, USP , SOP-DOC:, etc.)
+  const cleanTitle = (raw: string) => (raw || "").replace(/^(USP|SOP-DOC|Usp)[:\s]\s*/i, "").trim();
 
-  // Merge hardcoded chapters with dynamic ones!
-  const allGeneralChapters = sortChapters([...generalChaptersList, ...dynamicChapters], (c) => c.chapter);
+  // Strictly display only the official built-in integrated general chapters!
+  const allGeneralChapters = sortChapters([...generalChaptersList], (c) => c.chapter);
 
   const [activeSubTab, setActiveSubTab] = useState<UspSubTab>("monograph");
   const [searchQuery, setSearchQuery] = useState("");
@@ -177,6 +153,7 @@ export default function UspDashboard({ darkMode, sops = [], onLoadChunkedPdf }: 
     diluent: string;
     detection: string;
     pdfBase64?: string;
+    isChunkedPdf?: boolean;
     id?: string;
   }[] = [];
 
@@ -185,7 +162,7 @@ export default function UspDashboard({ darkMode, sops = [], onLoadChunkedPdf }: 
     .filter((sop) => sop.departmentId === "usp" && (sop as any).uspType === "monograph")
     .map((sop) => {
       return {
-        name: sop.title,
+        name: cleanTitle(sop.title),
         code: (sop as any).monographCode || "USP-MONO",
         assay: (sop as any).monographAssay || "N/A",
         mobilePhase: (sop as any).monographMobilePhase || "N/A",
@@ -203,8 +180,15 @@ export default function UspDashboard({ darkMode, sops = [], onLoadChunkedPdf }: 
       };
     });
 
-  // Combine static monographs with dynamic ones
-  const allMonographs = sortChapters([...monographsData, ...dynamicMonographs], (m) => m.name);
+  // Combine static monographs with dynamic ones with strict deduplication
+  const uniqueMonographsMap = new Map<string, any>();
+  for (const m of [...monographsData, ...dynamicMonographs]) {
+    const key = m.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!uniqueMonographsMap.has(key) || (!uniqueMonographsMap.get(key)?.pdfBase64 && m.pdfBase64)) {
+      uniqueMonographsMap.set(key, m);
+    }
+  }
+  const allMonographs = sortChapters(Array.from(uniqueMonographsMap.values()), (m: any) => m.name);
 
   // 2. USP General Chapters
   const generalChaptersData: {
@@ -251,27 +235,183 @@ export default function UspDashboard({ darkMode, sops = [], onLoadChunkedPdf }: 
     );
   };
 
+  // Clean raw LaTeX markers so text renders beautifully without math syntax noise
+  const cleanLatexText = (str: string) => {
+    return str
+      .replace(/\\le/g, "≤")
+      .replace(/\\ge/g, "≥")
+      .replace(/\\pm/g, "±")
+      .replace(/\\times/g, "×")
+      .replace(/\\mu/g, "μ")
+      .replace(/\\alpha/g, "α")
+      .replace(/\\beta/g, "β")
+      .replace(/\\gamma/g, "γ")
+      .replace(/\\delta/g, "δ")
+      .replace(/\\pi/g, "π")
+      .replace(/\\sigma/g, "σ")
+      .replace(/\\rho/g, "ρ")
+      .replace(/\\text\{\s*nm\s*\}/g, " nm")
+      .replace(/\\text\{\s*v\/v\s*\}/g, " v/v")
+      .replace(/\\text\{\s*h\s*\}/g, " h")
+      .replace(/\\text\{\s*min\s*\}/g, " min")
+      .replace(/\\text\{\s*([^\}]+)\s*\}/g, "$1")
+      .replace(/\$([^\$]+)\$/g, "$1")
+      .replace(/a_H\+/g, "a_H⁺")
+      .replace(/H3O\+/g, "H₃O⁺")
+      .replace(/H\+/g, "H⁺")
+      .replace(/\^\{?\\circ\}?C/g, "°C");
+  };
+
+  // Format bold (**), italic (*), code (`), and search highlight
+  const formatFormattedText = (text: string, search: string) => {
+    const cleaned = cleanLatexText(text);
+    const parts = cleaned.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
+    return (
+      <>
+        {parts.map((part, idx) => {
+          if (part.startsWith("**") && part.endsWith("**")) {
+            const inner = part.slice(2, -2);
+            return (
+              <strong key={idx} className={`font-black ${darkMode ? "text-slate-100" : "text-slate-900"}`}>
+                {highlightMatches(inner, search)}
+              </strong>
+            );
+          }
+          if (part.startsWith("*") && part.endsWith("*")) {
+            const inner = part.slice(1, -1);
+            return (
+              <em key={idx} className="italic text-emerald-600 dark:text-emerald-400 font-semibold">
+                {highlightMatches(inner, search)}
+              </em>
+            );
+          }
+          if (part.startsWith("`") && part.endsWith("`")) {
+            const inner = part.slice(1, -1);
+            return (
+              <code key={idx} className="font-mono bg-slate-500/10 px-1 py-0.5 rounded text-[0.9em] text-emerald-500 font-bold">
+                {highlightMatches(inner, search)}
+              </code>
+            );
+          }
+          return <React.Fragment key={idx}>{highlightMatches(part, search)}</React.Fragment>;
+        })}
+      </>
+    );
+  };
+
   // Parse page lines into readable layout nodes
   const renderPageContent = (rawText: string) => {
     const lines = rawText.split("\n");
-    let isList = false;
     const renderedElements: React.ReactNode[] = [];
+    let inTable = false;
+    let tableRows: string[][] = [];
+
+    const flushTable = (tableIdx: number) => {
+      if (tableRows.length === 0) return;
+      const headers = tableRows[0];
+      const body = tableRows.slice(1).filter(row => !row.every(cell => cell.trim().startsWith("---") || cell.trim() === ""));
+
+      renderedElements.push(
+        <div key={`table-${tableIdx}`} className="my-4 overflow-x-auto border rounded-xl shadow-xs">
+          <table className="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr className={darkMode ? "bg-slate-800/80 text-emerald-400 border-b border-slate-700" : "bg-emerald-50 text-emerald-900 border-b border-emerald-200"}>
+                {headers.map((h, i) => (
+                  <th key={i} className="px-3 py-2 font-black uppercase text-[11px] border-r last:border-r-0 border-slate-300 dark:border-slate-700">
+                    {formatFormattedText(h.trim(), pdfSearchQuery)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {body.map((row, rIdx) => (
+                <tr key={rIdx} className={rIdx % 2 === 0 ? (darkMode ? "bg-slate-900/40" : "bg-white") : (darkMode ? "bg-slate-900/80" : "bg-slate-50/80")}>
+                  {row.map((cell, cIdx) => (
+                    <td key={cIdx} className="px-3 py-2 border-r last:border-r-0 border-b border-slate-200 dark:border-slate-800 text-[11px] leading-relaxed">
+                      {formatFormattedText(cell.trim(), pdfSearchQuery)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      tableRows = [];
+      inTable = false;
+    };
 
     lines.forEach((line, index) => {
       const trimmed = line.trim();
+
+      // Check for markdown table lines
+      if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+        inTable = true;
+        const cells = trimmed.slice(1, -1).split("|");
+        tableRows.push(cells);
+        return;
+      } else if (inTable) {
+        flushTable(index);
+      }
+
       if (trimmed === "") {
         renderedElements.push(<div key={`space-${index}`} className="h-2.5" />);
         return;
       }
 
+      // Explicit figure tags or title lines
+      if (trimmed === "[FIGURE_1A]" || trimmed.startsWith("Figure 1A.")) {
+        renderedElements.push(<UspFigure key={`fig1a-${index}`} figureId="1a" darkMode={darkMode} />);
+        if (trimmed === "[FIGURE_1A]") return;
+      }
+
+      if (trimmed === "[FIGURE_1B]" || trimmed.startsWith("Figure 1B.")) {
+        renderedElements.push(<UspFigure key={`fig1b-${index}`} figureId="1b" darkMode={darkMode} />);
+        if (trimmed === "[FIGURE_1B]") return;
+      }
+
+      if (trimmed === "[FIGURE_2]" || trimmed.startsWith("Figure 2.")) {
+        renderedElements.push(<UspFigure key={`fig2-${index}`} figureId="2" darkMode={darkMode} />);
+        if (trimmed === "[FIGURE_2]") return;
+      }
+
+      if (trimmed === "[FIGURE_3]" || trimmed.startsWith("Figure 3.")) {
+        renderedElements.push(<UspFigure key={`fig3-${index}`} figureId="3" darkMode={darkMode} />);
+        if (trimmed === "[FIGURE_3]") return;
+      }
+
+      // Formula / Green Highlighted Callout Box
+      if (trimmed.startsWith("[GREEN_BOX]") && trimmed.endsWith("[/GREEN_BOX]")) {
+        const innerText = trimmed.replace("[GREEN_BOX]", "").replace("[/GREEN_BOX]", "");
+        renderedElements.push(
+          <div key={`gbox-${index}`} className="my-4 p-4 rounded-xl border-2 border-emerald-500 bg-emerald-500/10 dark:bg-emerald-950/40 shadow-xs">
+            <p className="text-xs sm:text-sm font-semibold leading-relaxed text-emerald-950 dark:text-emerald-200">
+              {formatFormattedText(innerText, pdfSearchQuery)}
+            </p>
+          </div>
+        );
+        return;
+      }
+
+      // Header 2
+      if (trimmed.startsWith("## ")) {
+        renderedElements.push(
+          <h2 key={`h2-${index}`} className={`font-black uppercase tracking-tight border-b-2 pb-1.5 mb-2 mt-5 ${
+            darkMode ? "text-emerald-400 border-emerald-500/40" : "text-slate-900 border-emerald-600"
+          }`} style={{ fontSize: "1.35em" }}>
+            {formatFormattedText(trimmed.substring(3), pdfSearchQuery)}
+          </h2>
+        );
+        return;
+      }
+
       // Header 3
       if (trimmed.startsWith("### ")) {
-        isList = false;
         renderedElements.push(
           <h3 key={`h3-${index}`} className={`font-black uppercase tracking-tight border-b pb-1 mb-2 mt-4 ${
             darkMode ? "text-emerald-400 border-slate-800" : "text-black border-slate-200"
-          }`} style={{ fontSize: "1.25em" }}>
-            {highlightMatches(trimmed.substring(4), pdfSearchQuery)}
+          }`} style={{ fontSize: "1.2em" }}>
+            {formatFormattedText(trimmed.substring(4), pdfSearchQuery)}
           </h3>
         );
         return;
@@ -279,25 +419,23 @@ export default function UspDashboard({ darkMode, sops = [], onLoadChunkedPdf }: 
 
       // Header 4
       if (trimmed.startsWith("#### ")) {
-        isList = false;
         renderedElements.push(
           <h4 key={`h4-${index}`} className={`font-black uppercase tracking-wider mt-3 mb-1.5 ${
             darkMode ? "text-slate-200" : "text-black"
           }`} style={{ fontSize: "1.05em" }}>
-            {highlightMatches(trimmed.substring(5), pdfSearchQuery)}
+            {formatFormattedText(trimmed.substring(5), pdfSearchQuery)}
           </h4>
         );
         return;
       }
 
-      // Warning callout
+      // Callout box
       if (trimmed.startsWith("> ")) {
-        isList = false;
         renderedElements.push(
-          <div key={`callout-${index}`} className={`p-4 rounded-lg border-l-4 my-3 leading-relaxed space-y-1 bg-amber-500/5 border-amber-500 text-amber-500/90`} style={{ fontSize: "0.85em" }}>
-            <strong>REGULATORY TOXICITY ALERT:</strong>
+          <div key={`callout-${index}`} className="p-4 rounded-lg border-l-4 my-3 leading-relaxed space-y-1 bg-amber-500/10 border-amber-500 text-amber-700 dark:text-amber-300" style={{ fontSize: "0.85em" }}>
+            <strong className="block font-black uppercase text-[10px] tracking-wider text-amber-600 dark:text-amber-400">USP COMPENDIAL DIRECTIVE / ALERT:</strong>
             <p className="italic">
-              {highlightMatches(trimmed.substring(2), pdfSearchQuery)}
+              {formatFormattedText(trimmed.substring(2), pdfSearchQuery)}
             </p>
           </div>
         );
@@ -306,28 +444,44 @@ export default function UspDashboard({ darkMode, sops = [], onLoadChunkedPdf }: 
 
       // Bullet list items
       if (trimmed.startsWith("* ") || trimmed.startsWith("- ")) {
-        isList = true;
         renderedElements.push(
-          <div key={`li-${index}`} className="flex items-start gap-2.5 pl-4 leading-relaxed mt-1" style={{ fontSize: "0.85em" }}>
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0 mt-1.5" />
-            <p className={`${darkMode ? "text-slate-300" : "text-black font-medium"}`}>
-              {highlightMatches(trimmed.substring(2), pdfSearchQuery)}
-            </p>
+          <div key={`li-${index}`} className="flex items-start gap-2.5 pl-3 leading-relaxed mt-1.5" style={{ fontSize: "0.85em" }}>
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0 mt-2" />
+            <div className={`${darkMode ? "text-slate-300" : "text-slate-900 font-normal"}`}>
+              {formatFormattedText(trimmed.substring(2), pdfSearchQuery)}
+            </div>
+          </div>
+        );
+        return;
+      }
+
+      // Numbered list items
+      const numMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
+      if (numMatch) {
+        renderedElements.push(
+          <div key={`num-${index}`} className="flex items-start gap-2 pl-3 leading-relaxed mt-1.5" style={{ fontSize: "0.85em" }}>
+            <span className="font-mono font-black text-emerald-600 dark:text-emerald-400 shrink-0 text-[11px]">{numMatch[1]}.</span>
+            <div className={`${darkMode ? "text-slate-300" : "text-slate-900 font-normal"}`}>
+              {formatFormattedText(numMatch[2], pdfSearchQuery)}
+            </div>
           </div>
         );
         return;
       }
 
       // Regular Paragraph
-      isList = false;
       renderedElements.push(
-        <p key={`p-${index}`} className={`leading-relaxed text-justify ${
-          darkMode ? "text-slate-300" : "text-black font-medium"
+        <p key={`p-${index}`} className={`leading-relaxed text-justify mt-1.5 ${
+          darkMode ? "text-slate-300" : "text-slate-900 font-normal"
         }`} style={{ fontSize: "0.85em" }}>
-          {highlightMatches(trimmed, pdfSearchQuery)}
+          {formatFormattedText(trimmed, pdfSearchQuery)}
         </p>
       );
     });
+
+    if (inTable) {
+      flushTable(lines.length);
+    }
 
     return renderedElements;
   };
@@ -343,12 +497,7 @@ export default function UspDashboard({ darkMode, sops = [], onLoadChunkedPdf }: 
         item.column.toLowerCase().includes(q)
       );
     } else if (activeSubTab === "general-chapter") {
-      // Exclude documents that are USP monographs
-      const onlyChapters = allGeneralChapters.filter(item => {
-        const dynamicSop = sops.find(s => s.id === item.id);
-        return !dynamicSop || (dynamicSop as any).uspType !== "monograph";
-      });
-      return onlyChapters.filter(item => 
+      return allGeneralChapters.filter(item => 
         item.chapter.toLowerCase().includes(q) || 
         item.scope.toLowerCase().includes(q) ||
         item.pages.some(p => p.content.toLowerCase().includes(q) || p.title.toLowerCase().includes(q))
@@ -655,10 +804,6 @@ export default function UspDashboard({ darkMode, sops = [], onLoadChunkedPdf }: 
                             {/* Options List */}
                             <div className="overflow-y-auto max-h-56 divide-y divide-slate-800/10">
                               {allGeneralChapters
-                                .filter(c => {
-                                  const dynamicSop = sops.find(s => s.id === c.id);
-                                  return !dynamicSop || (dynamicSop as any).uspType !== "monograph";
-                                })
                                 .filter(c => c.chapter.toLowerCase().includes(chapterDropdownSearch.toLowerCase()) || c.scope.toLowerCase().includes(chapterDropdownSearch.toLowerCase()))
                                 .map((c) => (
                                   <button
